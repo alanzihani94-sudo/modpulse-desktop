@@ -1,9 +1,12 @@
-name: Build ModPulse Windows EXE
+name: Build ModVex Windows EXE
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -12,7 +15,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unzip ModPulse Project
+      - name: Unzip ModVex Project
         shell: pwsh
         run: Get-ChildItem -Filter "*.zip" | Select-Object -First 1 | Expand-Archive -DestinationPath . -Force
 
@@ -22,18 +25,32 @@ jobs:
           node-version: 20
 
       - name: Install dependencies
-        working-directory: ModPulse-Desktop
+        working-directory: ModVex-Desktop
         run: npm install
 
       - name: Build Windows Installer & Portable EXE
-        working-directory: ModPulse-Desktop
+        working-directory: ModVex-Desktop
         run: npm run build:win
 
       - name: Upload Windows EXE Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ModPulse-Windows-Build
+          name: ModVex-Windows-Build
           path: |
-            ModPulse-Desktop/dist/*.exe
-            ModPulse-Desktop/dist/latest.yml
+            ModVex-Desktop/dist/*.exe
+            ModVex-Desktop/dist/latest.yml
           if-no-files-found: error
+
+      - name: Publish to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v1.5.0"
+          $files = Get-ChildItem -Path "ModVex-Desktop/dist/*.exe" | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $files --title "ModVex $tag" --notes "ModVex Desktop Windows Release ($tag)"
+          } else {
+            gh release upload $tag $files --clobber
+          }
