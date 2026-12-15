@@ -1,0 +1,106 @@
+name: Build & Release ModVex (Windows x64)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v2.0.0)'
+        required: true
+        default: 'v2.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Project Directory (Auto-Unzip if ZIP exists)
+        shell: pwsh
+        run: |
+          if (Test-Path ".\ModVex-Windows-Project.zip") {
+            Write-Host "Found ModVex-Windows-Project.zip - extracting..."
+            Expand-Archive -Path ".\ModVex-Windows-Project.zip" -DestinationPath ".\_unpacked" -Force
+            $pkg = Get-ChildItem -Path ".\_unpacked" -Filter "package.json" -Recurse | Select-Object -First 1
+            if (-not $pkg) {
+              Write-Error "package.json not found inside ModVex-Windows-Project.zip"
+              exit 1
+            }
+            $projDir = $pkg.Directory.FullName
+          } else {
+            $projDir = (Get-Location).Path
+          }
+          Write-Host "Project Directory: $projDir"
+          "PROJ_DIR=$projDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install dependencies
+        working-directory: ${{ env.PROJ_DIR }}
+        run: npm install
+
+      - name: Build Engine, Run Engine Tests, Build CSS & Package Windows EXE
+        working-directory: ${{ env.PROJ_DIR }}
+        run: npm run build:win
+
+      - name: Generate SHA-256 Checksums
+        working-directory: ${{ env.PROJ_DIR }}
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path ".\dist\ModVex*.exe"
+          if (-not $files) {
+            Write-Error "No ModVex .exe files found in dist/"
+            exit 1
+          }
+          $lines = @()
+          foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash
+            $lines += "$hash  $($f.Name)"
+          }
+          $lines | Out-File -FilePath ".\dist\SHA256SUMS.txt" -Encoding utf8
+          Write-Host "=== SHA-256 Checksums ==="
+          $lines | ForEach-Object { Write-Host $_ }
+          "## ModVex SHA-256 Checksums" >> $env:GITHUB_STEP_SUMMARY
+          '```text' >> $env:GITHUB_STEP_SUMMARY
+          $lines >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModVex-Windows-x64
+          path: |
+            ${{ env.PROJ_DIR }}/dist/ModVex*.exe
+            ${{ env.PROJ_DIR }}/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          name: ModVex ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          body: |
+            ### ModVex Windows x64 Release
+            - **100% Free Forever** — No subscriptions, no paywalls, no daily limits.
+            - **Offline Single-Player Only** — Built-in Anti-Cheat Guard blocks multiplayer interference.
+            - Includes `ModVex Setup 2.0.0.exe`, `ModVex-Portable-2.0.0.exe`, and verified `SHA256SUMS.txt`.
+          files: |
+            ${{ env.PROJ_DIR }}/dist/ModVex*.exe
+            ${{ env.PROJ_DIR }}/dist/SHA256SUMS.txt
+          draft: false
+          prerelease: false
